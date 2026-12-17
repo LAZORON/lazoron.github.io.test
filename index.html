@@ -3082,21 +3082,52 @@ const SCRIPT_URL=''; // paste your Apps Script web app URL here (ends with /exec
 const sbc=window.supabase.createClient(SB_URL,SB_KEY);
 const el=id=>document.getElementById(id);
 
-// Gallery on the front page
+// Gallery: own section on the first page
 (function(){
-  const s=document.createElement('section');s.id='gallery';s.className='py-16 max-w-7xl mx-auto px-4 w-full';
-  s.innerHTML='<h2 class="font-display font-extrabold text-3xl text-center text-navy dark:text-white mb-8">Gallery</h2><div id="galGrid" class="grid grid-cols-2 md:grid-cols-4 gap-4"></div>';
-  const a=el('about');a?a.before(s):el('landingView').appendChild(s);
+  const s=document.createElement('section');s.id='gallery';s.className='py-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full';
+  s.innerHTML='<p class="text-xs font-bold tracking-widest text-royal dark:text-gold">GALLERY</p><h2 class="font-display font-extrabold text-3xl text-navy dark:text-white mt-2 mb-8">Life at The Palm Academy</h2><div id="galGrid" class="grid grid-cols-2 md:grid-cols-4 gap-4"></div>';
+  const a=el('about');a?a.after(s):el('landingView').appendChild(s);
   const l=document.querySelector('header nav a[href="#about"]');
-  if(l){const g=l.cloneNode();g.href='#gallery';g.removeAttribute('data-i18n');g.textContent='Gallery';l.before(g)}
-  sbc.from('gallery').select('*').then(({data,error})=>{
-    const box=el('galGrid');
-    if(error||!data||!data.length){box.textContent=error?'Photos could not load.':'No photos yet.';return}
-    data.forEach(p=>{const f=document.createElement('figure'),i=new Image(),c=document.createElement('figcaption');
-      i.src=p.src;i.alt=p.cap||'School photo';i.loading='lazy';i.className='w-full aspect-[4/3] object-cover rounded-2xl';
-      c.textContent=p.cap||'';c.className='text-xs mt-1';f.append(i,c);box.appendChild(f)});
-  });
+  if(l){const g=l.cloneNode();g.href='#gallery';g.removeAttribute('data-i18n');g.textContent='Gallery';l.after(g)}
 })();
+async function loadGallery(){
+  const {data,error}=await sbc.from('gallery').select('*');
+  for(const id of ['galGrid','galAdmin']){
+    const box=el(id);if(!box)continue;box.textContent='';
+    if(error||!data.length){box.textContent=error?'Photos could not load.':'No photos yet.';continue}
+    data.forEach(p=>{const f=document.createElement('figure'),i=new Image(),c=document.createElement('figcaption');
+      i.src=p.src;i.alt=p.cap||'School photo';i.className='w-full aspect-[4/3] object-cover rounded-2xl';
+      c.textContent=p.cap||'';c.className='text-xs mt-1';f.append(i,c);
+      if(id==='galAdmin'){const b=document.createElement('button');b.textContent='Delete';b.className='text-xs font-bold text-red-600 mt-1';
+        b.onclick=async()=>{if(!confirm('Delete this photo?'))return;const r=await sbc.from('gallery').delete().eq('id',p.id).select();
+          if(r.error||!r.data.length)return showToast('Photo was not deleted.','error');loadGallery()};f.appendChild(b)}
+      box.appendChild(f)});
+  }
+}
+loadGallery();
+
+// Gallery page inside the portal
+const oldSidebar=renderSidebar;
+renderSidebar=function(){oldSidebar();el('sidebarNav').insertAdjacentHTML('afterbegin','<button onclick="navigateTo(\'gallery\')" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-left text-slate-300 hover:bg-white/10"><i class="fa-solid fa-images w-4"></i>Gallery</button>')};
+const oldRender=renderModule;
+renderModule=function(m){
+  if(m!=='gallery')return oldRender(m);
+  destroyCharts();
+  el('moduleContainer').innerHTML=`<div class="space-y-4"><h1 class="font-display font-extrabold text-2xl">Gallery</h1><div class="grid sm:grid-cols-3 gap-2"><input id="gCap" ${inp} placeholder="Caption"><input id="gFile" ${inp} type="file" accept="image/*" multiple><button ${btn} onclick="addPhotos(this)">Upload photos</button></div><div id="galAdmin" class="grid grid-cols-2 md:grid-cols-4 gap-4"></div></div>`;
+  loadGallery();
+};
+function smaller(file){return new Promise((ok,no)=>{const i=new Image();i.onload=()=>{const k=Math.min(1,1100/i.width),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);c.toBlob(ok,'image/jpeg',.7)};i.onerror=()=>no(new Error('Not a readable picture'));i.src=URL.createObjectURL(file)})}
+async function addPhotos(b){
+  const files=[...el('gFile').files],cap=el('gCap').value.trim();
+  if(!files.length)return showToast('Choose a photo first.','error');
+  b.disabled=true;
+  try{for(const f of files){
+    const id=String(Date.now()),path='gallery/'+id+'.jpg',store=sbc.storage.from('palm-school-files');
+    let r=await store.upload(path,await smaller(f),{contentType:'image/jpeg'});if(r.error)throw r.error;
+    r=await sbc.from('gallery').insert([{id,src:store.getPublicUrl(path).data.publicUrl,cap}]);if(r.error)throw r.error;
+  }showToast('Photos uploaded.')}catch(e){showToast(e.message,'error')}
+  b.disabled=false;el('gFile').value='';loadGallery();
+}
 
 // Real login only
 document.querySelectorAll('[onclick*="quickDemoLogin"]').forEach(b=>b.remove());
@@ -3120,16 +3151,43 @@ sbc.auth.getSession().then(({data})=>{
   else if(state.currentUser)oldLogout();
 });
 
-// Results: your current system, inside the portal
-function viewResults(){return '<div class="flex gap-2 mb-3"><button class="px-4 py-2 rounded-xl bg-royal text-white text-sm font-bold" onclick="showOld(\'results\')">Results</button><button class="px-4 py-2 rounded-xl bg-royal text-white text-sm font-bold" onclick="showOld(\'gallery\')">Add or delete gallery photos</button></div><iframe id="oldSite" src="results.html" onload="setupOld()" title="Results" class="w-full rounded-2xl bg-white" style="height:80vh"></iframe>'}
+// Results: controls here, reports from results.html
+function viewResults(){return `<div class="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 mb-3 grid sm:grid-cols-2 gap-3">
+<label class="text-sm font-bold">Upload results (Excel)<input ${inp} type="file" accept=".xlsx,.xls" onchange="upResults(this)"></label>
+<div class="flex gap-2 items-end"><select id="delCls" ${inp}></select><button ${btn} onclick="delResults(false)">Delete class</button></div>
+<div class="flex flex-wrap gap-2 sm:col-span-2"><button ${btn} onclick="oldWin()?.template()">Download template</button><button ${btn} onclick="oldWin()?.print()">Print</button><button ${btn} onclick="delResults(true)">Delete all results</button></div></div>
+<iframe id="oldSite" src="results.html" onload="setupOld()" title="Results" class="w-full rounded-2xl bg-white" style="height:80vh"></iframe>`}
 function initResultsChart(){}
+function oldWin(){const w=el('oldSite')?.contentWindow;if(w&&w.go)return w;showToast('results.html is missing or still loading.','error')}
+// always read the newest saved results before showing or changing them
+async function freshResults(){
+  const w=oldWin();if(!w)return;
+  const {data,error}=await sbc.from('site_data').select('value').eq('key','palmData').maybeSingle();
+  if(error){showToast(error.message,'error');return}
+  w.__d=data?data.value:{};w.eval("DATA=window.__d;user=user||{name:'Admin'};go('results')");
+  fillClasses(w);
+  return w;
+}
+function fillClasses(w){const sel=el('delCls');if(!sel)return;sel.textContent='';w.eval('classes()').forEach(c=>sel.add(new Option(c,c)))}
 function setupOld(){
+  if(location.protocol==='file:'){showToast('Results works only online, not from a downloaded file.','error');return}
   const w=el('oldSite').contentWindow,d=w.document;
   if(!w.go)return;
-  const s=d.createElement('style');s.textContent='body>header,.burger,#nav,.social,footer,.scrim{display:none!important}';d.head.appendChild(s);
-  w.go('results');
+  const s=d.createElement('style');s.textContent='body>header,.burger,#nav,.social,footer,.scrim,.tools{display:none!important}';d.head.appendChild(s);
+  freshResults();
 }
-function showOld(p){el('oldSite').contentWindow.go(p)}
+async function upResults(input){
+  const f=input.files[0];if(!f)return;
+  const w=await freshResults();if(w){w.upload(f);setTimeout(()=>fillClasses(w),3000);showToast('Uploading. Check the message below.')}
+  input.value='';
+}
+async function delResults(all){
+  const c=el('delCls').value;
+  const w=await freshResults();if(!w||(!all&&!c))return;
+  if(!confirm(all?'Delete ALL results? This cannot be undone.':'Delete results of '+c+'?'))return;
+  w.__c=c;w.eval((all?'DATA={}':'delete DATA[window.__c]')+";VIEWCLS=null");
+  await w.eval('saveData()');showToast('Delete finished.');freshResults();
+}
 
 // Assessments: marks saved in Google Sheets
 const inp='class="px-3 py-2 rounded-xl border border-slate-300 text-slate-900 w-full"',btn='class="px-4 py-2 rounded-xl bg-royal text-white text-sm font-bold"';
